@@ -26,7 +26,8 @@ differ.
 **Hostnames didn't change.** The HAProxy service is the one named after the old database (`exam-db`, `player-db`,
 ...), so the services' `DATABASE_URL`s are exactly as before. No database publishes a host port any more (the leader
 moves, and the router runs ×2); each service's own tests use its own compose, which keeps a single Postgres with a
-port.
+port. The router has no `psql` in it, so `docker compose exec exam-db psql ...` no longer works: run `psql` in a node
+and connect to the router by name (`-h exam-db`), as in the runbook below.
 
 | | |
 |---|---|
@@ -70,8 +71,10 @@ docker compose exec exam-db-1 curl -s localhost:8008/cluster
 - `reinit` rebuilds a replica from the leader.
 - HAProxy's stats page is at `http://exam-db:8404/stats` inside the network.
 - The clusters start empty: the old single-node `<name>-pgdata` volumes are left alone. Load the demo
-  data again (`deploy/db/README.md`) into the leader node (`patronictl list` names it), e.g. when exam-db-1 leads:
-  `Get-Content dump.sql | docker compose exec -T exam-db-1 psql -U postgres -d exam_service`.
+  data again (root README, "Database scripts") from any running node through the router, which reaches the leader
+  whichever node it is:
+  `docker compose cp dump.sql exam-db-1:/tmp/seed.sql`, then
+  `docker compose exec exam-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h exam-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'`.
 
 ## Seeing the replication with your own eyes
 
