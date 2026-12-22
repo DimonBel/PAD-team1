@@ -48,14 +48,24 @@ psql -h localhost -p 5432 -U game -d game_service -f game-service-schema.sql
 psql -h localhost -p 5432 -U game -d game_service -f game-service-seed.sql
 ```
 
-Neither `*-db` service in `docker-compose.yaml` publishes a host port, so the ports above
-are for a Postgres you run yourself. To load a file into the shared stack instead, pipe it
-into the database container, the same way the exam/world seeds are loaded from the root
-README:
+No database in `docker-compose.yaml` publishes a host port, so the ports above are for a
+Postgres you run yourself. In the shared stack each `<name>-db` is an HAProxy router (no
+`psql` inside) in front of the Patroni nodes `<name>-db-1..3`. To load a file there, copy it
+into any running node and run `psql` against the router, which sends it to the current
+leader, the same way the exam/world seeds are loaded from the root README. The node's
+environment supplies the user, password and database, and the commands are the same in bash
+and PowerShell:
 
 ```bash
-docker compose exec -T player-db psql -U player -d player_service < deploy/db/player-service-seed.sql
+docker compose cp deploy/db/player-service-seed.sql player-db-1:/tmp/seed.sql
+docker compose exec player-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h player-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'
 ```
+
+**The player dump does not load into player-service 5.0.0** (the image in the compose): it
+was taken from an older schema. `friendships`, `inventory_items` and `trades` have different
+columns now and `player_levels` is gone, so `psql` stops at
+`column "created_at" of relation "friendships" does not exist`, and `-1` rolls the whole file
+back. It needs a fresh dump from player-service 5.0.0.
 
 The seed files insert without checking first, so load them once into an empty database.
 The seeding built into the service is the skip-if-present one (exam/world's own
