@@ -494,21 +494,31 @@ See `postman/README.md` for details and last-run results.
 anyone who wants to inspect the tables or load them into their own Postgres. The Ruby
 containers migrate and seed themselves, so their files are for reference.
 
-exam-service and world-service migrate on boot but don't seed. To load their demo data
-into the running stack, pipe the seed dump into each database container:
+exam-service and world-service migrate on boot but don't seed. Since Lab 5, `exam-db` and
+`world-db` are HAProxy routers with no `psql` in them, and the Postgres nodes are
+`exam-db-1..3` / `world-db-1..3`. To load the demo data, copy the seed into any running node
+and run `psql` there against the router, which always sends it to the current leader. The
+node already has the database user, password and name in its environment, so nothing has to be
+typed in and it doesn't matter which node leads. The same commands work in bash and PowerShell:
 
 ```bash
-docker compose exec -T exam-db psql -U exam -d exam_service < deploy/db/exam-service-seed.sql
-docker compose exec -T world-db psql -U world -d world_service < deploy/db/world-service-seed.sql
+docker compose cp deploy/db/exam-service-seed.sql exam-db-1:/tmp/seed.sql
+docker compose exec exam-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h exam-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'
+
+docker compose cp deploy/db/world-service-seed.sql world-db-1:/tmp/seed.sql
+docker compose exec world-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h world-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'
 ```
+
+If `exam-db-1` is stopped, use `exam-db-2` or `exam-db-3` instead. `-1` loads the file in one
+transaction, so a failed load leaves nothing behind. The seeds don't check for existing rows,
+so load them once into an empty database; a second run fails with a duplicate key and changes
+nothing.
 
 player-service's seed dump is deliberately partial: its own seed script aborts partway, so
 only players and their inventory are in there. `deploy/db/README.md` explains why and what to
 fix. game-service migrates and seeds itself on boot like the Ruby services.
 
-Only the seed file is needed here, because the migrations already created the tables. On
-Windows PowerShell, `<` doesn't work, so use
-`Get-Content deploy\db\exam-service-seed.sql | docker compose exec -T exam-db psql -U exam -d exam_service`.
+Only the seed file is needed here, because the migrations already created the tables.
 
 ## New endpoints and answers
 
