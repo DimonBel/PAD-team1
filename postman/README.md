@@ -10,8 +10,8 @@ headless with [Newman](https://github.com/postmanlabs/newman).
 | `zombie-service.postman_collection.json` | zombie-service | `http://localhost:4003` |
 | `resource-service.postman_collection.json` | resource-service | `http://localhost:4006` |
 | `exam-service.postman_collection.json` | exam-service | `http://localhost:8080`, the API Gateway (collection variable is `base_url`) |
-| `player-service.postman_collection.json` | player-service | `http://localhost:4001` (collection variable is `base_url`) |
-| `game-service.postman_collection.json` | game-service | `http://localhost:4002` (collection variable is `baseUrl`) |
+| `player-service.postman_collection.json` | player-service | `http://localhost:4001` (collection variable is `base_url`); doesn't work on the shared stack yet, see below |
+| `game-service.postman_collection.json` | game-service | `http://localhost:4002` (collection variable is `baseUrl`); set it to `http://localhost:8080`, see below |
 | `world-service.postman_collection.json` | world-service | `http://localhost:8080`, the API Gateway (collection variable is `base_url`) |
 | `new-endpoints.postman_collection.json` | the Gateway cache and sessions, the broker's sagas, the ETL | `gateway_url` `:8080`, `broker_url` `:8090`, `etl_url` `:8100` |
 
@@ -43,11 +43,12 @@ npx newman run postman/new-endpoints.postman_collection.json \
 **base-service / crafting-service** — start the service, then mint the two tokens it expects:
 
 ```bash
-docker compose exec app bundle exec rake token:player
-docker compose exec app bundle exec rake token:service
+docker compose exec base-service bundle exec rake token:player
+docker compose exec base-service bundle exec rake token:service
 ```
 
-Paste them into the collection variables `playerToken` and `serviceToken`.
+For crafting-service, run the same two commands in `crafting-service`. Paste them into the
+collection variables `playerToken` and `serviceToken`.
 
 Both run as replicas with no host port in the shared compose, so `00 Health` needs
 `serviceUrl` set to `http://base-service:4007` / `http://crafting-service:4008` and Newman
@@ -75,21 +76,38 @@ docker compose exec resource-service bundle exec rake token:service
 Paste it into the collection variable `serviceToken`. All resource endpoints
 except health require the service token.
 
-**player-service** — nothing to mint by hand. It is the service that issues tokens, so the
-collection registers a player and logs in, then stores the returned JWT in `jwt` and reuses it
-for every protected request. The service-token requests read `service_token`, which the
-collection mints through the dev-only route `POST /api/_dev/mint_service_token` (guarded by
-the `X-Dev-Token` header, default `dev`). Those `/api/_dev` routes are compiled in only when
-`MIX_ENV=dev`, so on a production image they are absent and `service_token` must be supplied
-by hand.
+**player-service** — **does not work against the shared stack yet.** The collection is the
+service's standalone one: it calls `http://localhost:4001` directly and mints `service_token`
+through the dev-only routes `/api/_dev/*`. On the shared stack player-service 5.0.0 refuses
+direct calls (`403 gateway_required`), and the published image is not built with
+`MIX_ENV=dev`, so the `/api/_dev` routes don't exist. Pointed at the Gateway it still fails most
+requests. Moving it behind the Gateway is #175.
 
-**game-service** — nothing to mint by hand either, but read this before trusting a green run.
-The collection ships placeholder values in `token` and `serviceToken` and relies on the
-service's `BYPASS_AUTH=true`, which accepts any Authorization header and also waves through
-the endpoints the contract marks internal. `docker-compose.yaml` sets `BYPASS_AUTH=false` for
-the shared stack, because the real Player Service is in it — so against that stack you must
-put a real player JWT in `token` and a real service JWT in `serviceToken`, or every request
-comes back 401.
+**game-service** — run it through the Gateway (`baseUrl` `http://localhost:8080`). game-service
+5.0.0 refuses direct calls on `:4002` with `403 "requests must come through the API Gateway"`,
+whatever the token, and takes the caller from the headers the Gateway adds. It needs three
+values:
+
+1. `token`, a player JWT, and `playerId`, that player's id. Register a player and log in
+   through the Gateway; the login answer carries both (`jwt` and `player_id`):
+   ```powershell
+   Invoke-RestMethod -Method Post http://localhost:8080/api/players/register -ContentType 'application/json' -Body '{"username":"postman_game","email":"postman_game@faf.university","password":"postmanpass123"}'
+   $login = Invoke-RestMethod -Method Post http://localhost:8080/api/players/login -ContentType 'application/json' -Body '{"email":"postman_game@faf.university","password":"postmanpass123"}'
+   $login.jwt; $login.player_id
+   ```
+   `playerId` must be the logged-in player: the collection creates the lobby with it as host,
+   and only the host may start the session (`403 NOT_LOBBY_HOST` otherwise).
+2. `serviceToken`, a service JWT for the internal routes (encounters, zombie actions, the
+   cycle). The Ruby services mint one the Gateway accepts:
+   `docker compose exec base-service bundle exec rake token:service`. A player JWT there gets
+   `403 "a service token is required"`.
+
+The exam-service and world-service demo data must be loaded first (root README, "Database
+scripts"): starting a session needs the world map, and the professor encounter needs an exam.
+Five assertions still fail, because the collection predates game-service 5.0.0: `00 Health`
+reads the Gateway's own `/health` (game-service's isn't routed), the "completed" trade needs
+items the new player doesn't have, the professor's deadline is now 599 s, not 120 s, and
+ending a session answers `ENDING` while its saga runs, not `finished`.
 
 **exam-service / world-service** — nothing to mint by hand, but the Gateway must be running.
 Since 2.0.0 both services only accept requests the API Gateway forwarded (a direct call gets
@@ -101,11 +119,9 @@ and `sub: "service:<name>"`), stored in `player_token` / `moderator_token` / `se
 - `jwt_secret` / `service_jwt_secret` must equal the `JWT_SECRET` / `SERVICE_JWT_SECRET` the
   Gateway runs with, i.e. the root `.env`. They default to `change_me`, the `.env.example`
   placeholders. A wrong value gives `401 {"error":"UNAUTHORIZED"}` from the Gateway.
-- **Temporary, until the Gateway is in `docker-compose.yaml`:** to call a service directly, set
-  `base_url` to it (`http://localhost:4005` / `http://localhost:4004`) and `gateway_secret` to
-  `GATEWAY_SECRET` from `.env`. The pre-request script then adds the headers the Gateway would
-  send (`X-Gateway-Secret`, `X-Player-Id`, `X-Roles`, `X-Service-Name`). Leave `gateway_secret`
-  empty to go through the Gateway; in direct mode the `jwt_secret`s don't matter.
+- Leave `gateway_secret` empty. It is only for a service started on its own with a published
+  port (the services' own compose files), where the pre-request script adds the headers the
+  Gateway would send; the shared compose publishes no port for exam-service or world-service.
 
 Both collections start with **folder 0, Health**, and end with **folder 5, Lab 4**:
 
@@ -169,19 +185,17 @@ newman run postman/world-service.postman_collection.json \
 newman run postman/world-service.postman_collection.json \
   --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET" \
   --env-var logs_admin_key="$LOGS_ADMIN_KEY" --env-var broker_url=http://localhost:8090
-# Temporary, without a Gateway: straight at the service, with the Gateway secret
-newman run postman/exam-service.postman_collection.json \
-  --env-var base_url=http://localhost:4005 --env-var gateway_secret="$GATEWAY_SECRET"
 
-newman run postman/player-service.postman_collection.json \
-  --env-var base_url=http://localhost:4001 \
-  --env-var dev_token="$DEV_TOKEN"
-# game-service against the shared stack, where BYPASS_AUTH is false:
+# game-service through the Gateway, with the three values from "game-service" above:
 newman run postman/game-service.postman_collection.json \
-  --env-var baseUrl=http://localhost:4002 \
+  --env-var baseUrl=http://localhost:8080 \
   --env-var token="$PLAYER_TOKEN" \
-  --env-var serviceToken="$SERVICE_TOKEN"
+  --env-var serviceToken="$SERVICE_TOKEN" \
+  --env-var playerId="$PLAYER_ID"
 ```
+
+The player-service collection has no working command on the shared stack yet (see
+"player-service" above).
 
 Each request asserts its status code, including the failure paths the contract
 promises: 401 without a token, 403 on a locked recipe, 404 on an unknown id,
@@ -195,16 +209,14 @@ Last run against a freshly migrated and seeded database:
 | crafting-service | 24 | 25 | 0 |
 | exam-service | 35 | 62 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row; folder 4 skipped) |
 | world-service | 36 | 67 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row) |
-| player-service | not run yet | | |
-| game-service | not run yet | | |
+| player-service | 31 | 27 | 22 (shared stack, `base_url` `:4001`: direct calls refused, no `/api/_dev` routes; see above) |
+| game-service | 19 | 43 | 5 (shared stack through the Gateway, real tokens, exam/world seeds loaded; the five are listed above) |
 
 The player-service and game-service collections are the ones each service already ships in
-its own repository (`postman.json` on `main`), copied here unchanged except for the base URL,
-which now points at the port the shared stack publishes (4001 and 4002) instead of each
-service's standalone default of 4000. Neither has been run headlessly against the shared
-stack yet, so their rows are deliberately blank rather than filled in with numbers from a
-standalone run — the two caveats above (player-service's dev-only token route, game-service's
-`BYPASS_AUTH=false`) both change the result.
+its own repository (`postman.json` on `main`), copied here unchanged except for the base URL
+(4001 and 4002 instead of each service's standalone default of 4000). Both services now accept
+only requests that came through the Gateway, so the collections need the changes in #175 to
+run clean on the shared stack.
 
 ## A note on ordering
 

@@ -59,7 +59,7 @@ Every operation that changes more than one service's database runs as a long-run
 - **Pivots:** a pivot is never compensated on a timeout: it is asked again until the participant answers definitely.
 - **Saga log:** the broker keeps it in `broker-db`, so a restarted broker resumes every unfinished saga, and every step carries an operation id the participant dedupes on.
 - **Details:** the API, the states and the settings are in the [MessageBroker-team1 README](MessageBroker-team1/README.md); the steps on each service are in [exam-service §12](exam-service/README.md) and [world-service §15](world-service/README.md); the gRPC contracts are in [`proto/`](proto/).
-- **In this compose,** `exam-passed` and `resource-node` run once exam-service, world-service, player-service and resource-service run in broker mode (`BROKER_URL`, `BROKER_GRPC_URL`, `GRPC_PORT`). Until then exam-service and world-service keep their old notifications (`SAGAS` is on by default and switches on with broker mode).
+- **In this compose,** `exam-passed` and `resource-node` are on by default: exam-service and world-service send their calls through the broker (`BROKER_URL`, `BROKER_GRPC_URL`) with `SAGAS` on, and player-service and resource-service serve their steps over gRPC (`GRPC_PORT`). To keep the old notifications instead, set `EXAM_SAGAS=off` / `WORLD_SAGAS=off` in `.env`, or leave broker mode altogether with `BROKER_URL=` and `BROKER_GRPC_URL=` (empty).
 
 ![Long-running sagas](./docs/diagrams/05-sagas.svg)
 
@@ -233,16 +233,17 @@ Version 3.2.2 of both services adds the same three things.
 | `REQUEST_TIMEOUT_MS` | player-service, game-service | Task timeout, 10000 by default. The breaker window is this times 3.5. |
 | `LOG_LEVEL` | player-service, game-service | `debug`, `info`, `warning` or `error`. |
 
-`docker-compose.yaml` does not set these yet, so both services run without registering until
-they are added. player-service now accepts XP as `delta` with `source_service` and items as
+`docker-compose.yaml` sets `SERVICE_DISCOVERY_URL` (`http://service-discovery:8500`) and
+`DISCOVERY_SECRET` for both, so both register with Service Discovery like every other service;
+the other three keep their defaults. player-service now accepts XP as `delta` with `source_service` and items as
 `code` and `quantity`, and lets a service token read and change a player's inventory.
 game-service still runs as one replica: every instance ticks every session, and its
 PubSub is local to each instance.
 
 #### player-service and game-service 4.0.1
 
-Version 4.0.1 of both services adds three things, all off until configured, so the compose runs
-them as before.
+Version 4.0.1 of both services adds three things, each off until configured. The compose turns on
+the first two and leaves file logging off.
 
 - **A gRPC server** (`player.v1.Players`, `game.v1.Games`) on `GRPC_PORT` (`50051`, never
   published), reached through the Message Broker at the `grpc_url` the service registers.
@@ -252,8 +253,10 @@ them as before.
 - **File logging.** With `LOG_DIR` set, every log line also goes to
   `<LOG_DIR>/<service>/<instance>.log` as JSON, for the Gateway's `GET /api/logs`.
 
-`docker-compose.yaml` does not set `BROKER_GRPC_URL` or `LOG_DIR` yet. The Gateway (5.1.0) can send
-its own traffic through the broker too, with `GATEWAY_BROKER_URL`.
+`docker-compose.yaml` sets `GRPC_PORT` for both and `BROKER_GRPC_URL` (`message-broker:9090`) for
+game-service, so game-service's calls go over gRPC through the broker; `BROKER_GRPC_URL=` (empty)
+in `.env` keeps them on REST. It does not set `LOG_DIR`, so the file logs stay off. The Gateway
+(5.1.0) sends its own traffic through the broker too, by default (`GATEWAY_BROKER_URL`).
 
 #### player-service and game-service 5.0.0
 
@@ -263,7 +266,7 @@ Version 5.0.0 of both services adds their side of the long-running sagas. The sa
 - **game-service** serves `ApplySteal`, `BeginSessionEnd`, `RevertSessionEnd` and `FinishSession`, each idempotent through a new `saga_operations` table (migrated on start). While a session-end saga runs, the session is `ENDING`: no new actions, steals or cycles.
 - With sagas on, a zombie's XP steal answers `200` with the amount taken, `202` with a `saga_id` while a service is down, or `409 STEAL_FAILED` once the saga has given the XP back.
 
-game-service starts sagas only when `BROKER_URL` is set and `SAGAS` is not `off`. `docker-compose.yaml` sets neither, and this repository's broker has no saga coordinator yet, so the compose runs both services with the direct calls, as in 4.0.1.
+game-service starts sagas only when `BROKER_URL` is set and `SAGAS` is not `off`. `docker-compose.yaml` sets `BROKER_URL` (`http://message-broker:8090`) and leaves `SAGAS` at its default, and the broker it runs (`dimon1/message-broker:5.0.0`) has the saga coordinator, so the steal and session-end sagas are on. `BROKER_URL=` (empty) in `.env` goes back to the direct calls of 4.0.1.
 
 #### etl-service 5.0.0
 
@@ -473,18 +476,17 @@ newman run postman/world-service.postman_collection.json \
   --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 ```
 
-player-service and game-service have collections too, copied from each service's own
-repository with the base URL pointed at the port the shared stack publishes:
+game-service's collection runs through the Gateway, with a player JWT and that player's id from
+a login through the Gateway, and a service JWT from `rake token:service`:
 
 ```bash
-newman run postman/player-service.postman_collection.json --env-var base_url=http://localhost:4001
 newman run postman/game-service.postman_collection.json \
-  --env-var baseUrl=http://localhost:4002 \
-  --env-var token="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN"
+  --env-var baseUrl=http://localhost:8080 \
+  --env-var token="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN" --env-var playerId="$PLAYER_ID"
 ```
 
-player-service mints its own tokens through the collection: it registers, logs in and reuses
-the JWT. game-service needs real tokens passed in, because `BYPASS_AUTH` is `false` here.
+player-service's collection doesn't work on the shared stack yet: it calls the service directly,
+which player-service 5.0.0 refuses, and relies on dev-only routes the published image doesn't have.
 
 See `postman/README.md` for details and last-run results.
 
@@ -494,21 +496,31 @@ See `postman/README.md` for details and last-run results.
 anyone who wants to inspect the tables or load them into their own Postgres. The Ruby
 containers migrate and seed themselves, so their files are for reference.
 
-exam-service and world-service migrate on boot but don't seed. To load their demo data
-into the running stack, pipe the seed dump into each database container:
+exam-service and world-service migrate on boot but don't seed. Since Lab 5, `exam-db` and
+`world-db` are HAProxy routers with no `psql` in them, and the Postgres nodes are
+`exam-db-1..3` / `world-db-1..3`. To load the demo data, copy the seed into any running node
+and run `psql` there against the router, which always sends it to the current leader. The
+node already has the database user, password and name in its environment, so nothing has to be
+typed in and it doesn't matter which node leads. The same commands work in bash and PowerShell:
 
 ```bash
-docker compose exec -T exam-db psql -U exam -d exam_service < deploy/db/exam-service-seed.sql
-docker compose exec -T world-db psql -U world -d world_service < deploy/db/world-service-seed.sql
+docker compose cp deploy/db/exam-service-seed.sql exam-db-1:/tmp/seed.sql
+docker compose exec exam-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h exam-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'
+
+docker compose cp deploy/db/world-service-seed.sql world-db-1:/tmp/seed.sql
+docker compose exec world-db-1 sh -c 'PGPASSWORD=$APP_DB_PASSWORD psql -1 -v ON_ERROR_STOP=1 -h world-db -U $APP_DB_USER -d $APP_DB_NAME -f /tmp/seed.sql'
 ```
+
+If `exam-db-1` is stopped, use `exam-db-2` or `exam-db-3` instead. `-1` loads the file in one
+transaction, so a failed load leaves nothing behind. The seeds don't check for existing rows,
+so load them once into an empty database; a second run fails with a duplicate key and changes
+nothing.
 
 player-service's seed dump is deliberately partial: its own seed script aborts partway, so
 only players and their inventory are in there. `deploy/db/README.md` explains why and what to
 fix. game-service migrates and seeds itself on boot like the Ruby services.
 
-Only the seed file is needed here, because the migrations already created the tables. On
-Windows PowerShell, `<` doesn't work, so use
-`Get-Content deploy\db\exam-service-seed.sql | docker compose exec -T exam-db psql -U exam -d exam_service`.
+Only the seed file is needed here, because the migrations already created the tables.
 
 ## New endpoints and answers
 
@@ -532,10 +544,10 @@ measurements and the comparison with Redis Cluster's hash slots are in
 [Gateway-team1/docs/CONSISTENT_HASHING.md](https://github.com/DimonBel/Gateway-team1/blob/main/docs/CONSISTENT_HASHING.md).
 
 In `docker-compose.yaml` the gateway runs `dimon1/gateway:5.1.0` with three Redis nodes, `cache-1..3`
-(`CACHE_NODES`). Sessions, logout and `/cache/stats` work as it is. GET answers are cached only in
-broker mode, when every request goes through the Message Broker: set
-`GATEWAY_BROKER_URL=http://message-broker:8090` in `.env`. Without it, requests go straight to the
-services and GET answers are not cached.
+(`CACHE_NODES`). Sessions, logout and `/cache/stats` work as it is. GET answers are cached in
+broker mode, when every request goes through the Message Broker, and that is the compose's default
+(`GATEWAY_BROKER_URL`, `http://message-broker:8090` when unset). Setting `GATEWAY_BROKER_URL=`
+(empty) in `.env` sends requests straight to the services, and GET answers are then not cached.
 
 ```bash
 curl -i localhost:8080/api/crafting/recipes -H "Authorization: Bearer $JWT"   # broker mode: X-Cache: MISS, then HIT
