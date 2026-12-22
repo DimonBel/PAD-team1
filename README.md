@@ -476,18 +476,17 @@ newman run postman/world-service.postman_collection.json \
   --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 ```
 
-player-service and game-service have collections too, copied from each service's own
-repository with the base URL pointed at the port the shared stack publishes:
+game-service's collection runs through the Gateway, with a player JWT and that player's id from
+a login through the Gateway, and a service JWT from `rake token:service`:
 
 ```bash
-newman run postman/player-service.postman_collection.json --env-var base_url=http://localhost:4001
 newman run postman/game-service.postman_collection.json \
-  --env-var baseUrl=http://localhost:4002 \
-  --env-var token="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN"
+  --env-var baseUrl=http://localhost:8080 \
+  --env-var token="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN" --env-var playerId="$PLAYER_ID"
 ```
 
-player-service mints its own tokens through the collection: it registers, logs in and reuses
-the JWT. game-service needs real tokens passed in, because `BYPASS_AUTH` is `false` here.
+player-service's collection doesn't work on the shared stack yet: it calls the service directly,
+which player-service 5.0.0 refuses, and relies on dev-only routes the published image doesn't have.
 
 See `postman/README.md` for details and last-run results.
 
