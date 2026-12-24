@@ -1,0 +1,31 @@
+# What Prometheus scrapes. Every call between the Gateway and the services goes through the
+# Message Broker, so its /metrics describes the whole platform per service and per instance.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: message-broker
+    # The broker labels its series with the service instance they are about; keep that label
+    # instead of Prometheus's own `instance` (the broker's address).
+    honor_labels: true
+    static_configs:
+      - targets: ["message-broker:8090"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Lab 5: the ETL into the data warehouse - runs, rows per table, sources up, orphaned facts.
+  - job_name: etl-service
+    static_configs:
+      - targets: ["etl-service:8100"]
+
+  # Lab 5: the Patroni clusters behind every service database - who leads, the sync standby,
+  # WAL positions (replication lag) and the timeline, which goes up with every failover.
+  - job_name: patroni
+    static_configs:
+      - targets: ["player-db-1:8008", "player-db-2:8008", "player-db-3:8008", "game-db-1:8008", "game-db-2:8008", "game-db-3:8008",
+                  "zombie-db-1:8008", "zombie-db-2:8008", "zombie-db-3:8008", "resource-db-1:8008", "resource-db-2:8008", "resource-db-3:8008",
+                  "base-db-1:8008", "base-db-2:8008", "base-db-3:8008", "crafting-db-1:8008", "crafting-db-2:8008", "crafting-db-3:8008",
+                  "world-db-1:8008", "world-db-2:8008", "world-db-3:8008", "exam-db-1:8008", "exam-db-2:8008", "exam-db-3:8008"]

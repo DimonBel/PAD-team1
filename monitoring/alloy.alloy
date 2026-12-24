@@ -1,0 +1,62 @@
+// Reads the output of every container of this compose project through the Docker socket and
+// sends it to Loki, so no service needs a log shipper of its own.
+
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  // Only this compose project's containers (COMPOSE_PROJECT is set in docker-compose.yaml), not
+  // everything else that runs on the machine.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = sys.env("COMPOSE_PROJECT")
+    action        = "keep"
+  }
+
+  // The compose service (base-service) and the container (pad-team1-base-service-2), as labels.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.process.services.receiver]
+}
+
+// The services log one JSON object per line. `level` becomes a label, so errors can be counted
+// per service; the TypeScript ones (pino) write it as a number, 40 warn and 50 error.
+loki.process "services" {
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.template {
+    source   = "level"
+    template = "{{ if or (eq .Value \"50\") (eq .Value \"60\") }}error{{ else if eq .Value \"40\" }}warn{{ else if eq .Value \"30\" }}info{{ else if or (eq .Value \"20\") (eq .Value \"10\") }}debug{{ else if .Value }}{{ .Value }}{{ end }}"
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -31,7 +31,7 @@ and connect to the router by name (`-h exam-db`), as in the runbook below.
 
 | | |
 |---|---|
-| Patroni image | [`patroni/Dockerfile`](patroni/Dockerfile): `postgres:16-bookworm` with Patroni 4.0.11 (etcd3, psycopg3). The only image this compose builds locally: `exam-db-1` builds it and the other nodes run it, so they don't race to tag the same image. `PATRONI_IMAGE` can point at a published one |
+| Patroni image | [`patroni/Dockerfile`](patroni/Dockerfile): `postgres:16-bookworm` with Patroni 4.0.11 (etcd3, psycopg3). Published as [`tukaram40k/patroni:4.0.11`](https://hub.docker.com/r/tukaram40k/patroni) for linux/amd64 and linux/arm64. After a change in `patroni/`, build it with `docker build -t pad-team1/patroni:local db-replication/patroni` and set `PATRONI_IMAGE=pad-team1/patroni:local` in `.env` |
 | Shared config | [`patroni/patroni.yml`](patroni/patroni.yml). Per-node values come from `PATRONI_*` env in the compose (`x-patroni` anchors) |
 | First start | [`patroni/post_bootstrap.sh`](patroni/post_bootstrap.sh) creates the service's role and database on the node that initialises the cluster. The service migrates on start, as before |
 | Router | [`haproxy/haproxy.cfg`](haproxy/haproxy.cfg), one file for all eight clusters (`CLUSTER=base\|crafting\|world\|exam\|zombie\|resource\|player\|game`) |
