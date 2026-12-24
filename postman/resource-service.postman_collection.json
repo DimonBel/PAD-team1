@@ -1,12 +1,16 @@
 {
   "info": {
     "name": "resource-service",
-    "description": "All resource-service endpoints. Set serviceToken before running.",
+    "description": "Every endpoint of resource-service, through the API Gateway.\n\nSet `jwt_secret` and `service_jwt_secret` to `JWT_SECRET` and `SERVICE_JWT_SECRET` from the root `.env` first; a pre-request script signs the tokens with them.\n\nRun the folders top to bottom with the Collection Runner: requests save ids into collection variables, and later ones reuse them. `event_id` uses {{$guid}}, so re-running never replays an old idempotency record.\n\nEvery endpoint here is service-only, so the Gateway answers 401 without a token and 404 to a player.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:4006" },
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "jwt_secret", "value": "change_me" },
+    { "key": "service_jwt_secret", "value": "change_me" },
+    { "key": "discovery_url", "value": "http://localhost:8500" },
     { "key": "serviceToken", "value": "" },
+    { "key": "playerToken", "value": "" },
     { "key": "pointId", "value": "point-uuid-001" },
     { "key": "createdPointId", "value": "" },
     { "key": "entityType", "value": "player" },
@@ -22,9 +26,31 @@
       "name": "00 Health",
       "item": [
         {
-          "name": "Health",
-          "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/health" },
-          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().service).to.eql('resource-service');"] } }]
+          "name": "resource-service is up in Service Discovery",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{discovery_url}}/services/resource-service?status=up",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The service's own /health has no host port (replicas) and isn't routed by the Gateway. Service",
+                  "// Discovery calls it every 10 s, so \"listed as up\" means every listed instance answers /health.",
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const instances = pm.response.json().instances || [];",
+                  "pm.test(\"at least one live instance\", () => pm.expect(instances.length).to.be.above(0));",
+                  "pm.test(\"every listed instance is up\", () => instances.forEach((i) => pm.expect(i.status, i.id).to.eql(\"up\")));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -34,7 +60,12 @@
         {
           "name": "No token is rejected",
           "request": { "auth": { "type": "noauth" }, "method": "GET", "header": [], "url": "{{baseUrl}}/api/resources/points" },
-          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 401', () => pm.response.to.have.status(401));"] } }]
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 401', () => pm.response.to.have.status(401));", "pm.test('the Gateway refuses it', () => pm.expect(pm.response.json().error).to.eql('UNAUTHORIZED'));"] } }]
+        },
+        {
+          "name": "Player token is rejected",
+          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{playerToken}}", "type": "string" }] }, "method": "GET", "header": [], "url": "{{baseUrl}}/api/resources/points" },
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 404', () => pm.response.to.have.status(404));", "pm.test('the Gateway hides service-only routes from players', () => pm.expect(pm.response.json().error).to.eql('ROUTE_NOT_FOUND'));"] } }]
         }
       ]
     },
@@ -127,6 +158,30 @@
           "event": [{ "listen": "test", "script": { "exec": ["pm.test('status is 200', () => pm.response.to.have.status(200));", "pm.expect(pm.response.json().transaction_id).to.eql(pm.collectionVariables.get('transactionId'));", "pm.expect(pm.response.json().type).to.eql('gather');", "pm.expect(pm.response.json().status).to.eql('completed');"] } }]
         }
       ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// The Gateway checks every token: HS256, signed with JWT_SECRET (players) or SERVICE_JWT_SECRET",
+          "// (services, sub \"service:<name>\"), with an exp. Set jwt_secret and service_jwt_secret to the values in",
+          "// the root .env; the tokens are signed here, so nothing has to be pasted.",
+          "function base64url(wordArray) {",
+          "    return CryptoJS.enc.Base64.stringify(wordArray).replace(/\\+/g, \"-\").replace(/\\//g, \"_\").replace(/=+$/, \"\");",
+          "}",
+          "function signJWT(payload, secret) {",
+          "    const header = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: \"HS256\", typ: \"JWT\" })));",
+          "    const body = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+          "    return header + \".\" + body + \".\" + base64url(CryptoJS.HmacSHA256(header + \".\" + body, secret));",
+          "}",
+          "const now = Math.floor(Date.now() / 1000);",
+          "pm.collectionVariables.set(\"serviceToken\", signJWT({ sub: \"service:game-service\", roles: [\"service\"], type: \"service\", iat: now, exp: now + 300 }, pm.variables.get(\"service_jwt_secret\")));",
+          "pm.collectionVariables.set(\"playerToken\", signJWT({ sub: \"postman-player\", roles: [\"player\"], type: \"player\", iat: now, exp: now + 300 }, pm.variables.get(\"jwt_secret\")));"
+        ]
+      }
     }
   ]
 }
