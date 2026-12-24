@@ -1087,6 +1087,44 @@ Success Response (201 Created):
 }
 ```
 
+#### List Lobbies
+
+`GET /api/game/lobbies`
+Description: Every lobby, newest first, whatever its status (`open`, `in_game` or `closed`).
+Headers: `Authorization: Bearer <jwt>`
+Payload: —
+
+Success Response (200 OK):
+
+```json
+{
+  "lobbies": [
+    {
+      "lobby_id": "lobby-uuid-789",
+      "name": "Cab Survivors",
+      "host_id": "player-uuid-123",
+      "university": "FAF",
+      "max_players": 8,
+      "status": "open",
+      "day_cycle": 1,
+      "phase": "day",
+      "players": ["player-uuid-123"]
+    }
+  ]
+}
+```
+
+#### Get a Lobby
+
+`GET /api/game/lobbies/{lobby_id}`
+Description: One lobby, with its players in the order they joined.
+Headers: `Authorization: Bearer <jwt>`
+Payload: —
+
+Success Response (200 OK): one lobby object, same shape as in "List Lobbies".
+
+Errors: `404 NOT_FOUND`
+
 #### Join a Lobby
 
 `POST /api/game/lobbies/{lobby_id}/join`
@@ -1100,12 +1138,17 @@ Payload:
 #### Leave a Lobby
 
 `POST /api/game/lobbies/{lobby_id}/leave`
+Description: When the host leaves, the player who joined first after them becomes the host; when the last player leaves, the lobby is closed.
 Headers: `Authorization: Bearer <jwt>`
-Payload:
+Payload (without `player_id`, the caller leaves):
 
 ```json
 { "player_id": "player-uuid-456" }
 ```
+
+Success Response (200 OK): the lobby without that player, same shape as in "List Lobbies".
+
+Errors: `404 NOT_FOUND`, `409 NOT_A_MEMBER`
 
 #### Start a Session
 
@@ -1223,6 +1266,68 @@ Success Response (200 OK):
 
 `DELETE /api/game/actions/{action_id}`
 Headers: `Authorization: Bearer <jwt>`
+
+#### Trade in a Lobby
+
+`POST /api/game/lobbies/{lobby_id}/trades`
+Description: Swaps items between two players of the lobby at once, with no offer to accept (for that, see ["Create a Trade"](#create-a-trade) in Player Service). Game Service checks both are in the lobby, then has Resource Service take the items from both sides and give them to the other; if a step fails, the ones before it are undone and no trade is recorded. The lobby gets a `trade_offer` WebSocket event.
+Headers: `Authorization: Bearer <jwt>`
+Payload (`from_player_id` defaults to the caller, `cross_university` to `false`):
+
+```json
+{
+  "from_player_id": "player-uuid-123",
+  "to_player_id": "player-uuid-456",
+  "offer": [{ "item_id": "coffee-01", "count": 2 }],
+  "request": [{ "item_id": "metal-01", "count": 5 }],
+  "cross_university": true
+}
+```
+
+Success Response (200 OK):
+
+```json
+{
+  "trade_id": "trade-uuid-78",
+  "status": "completed"
+}
+```
+
+Error Response (409 Conflict), when either side doesn't have the items:
+
+```json
+{ "error": "Insufficient items to complete trade." }
+```
+
+Errors: `404 NOT_FOUND`, `409 NOT_A_MEMBER`, `422 VALIDATION_FAILED` (e.g. a trade with yourself), `503 SERVICE_UNAVAILABLE` (Resource Service can't be reached)
+
+#### Start an Encounter **[internal]**
+
+`POST /api/game/lobbies/{lobby_id}/encounters`
+Description: Records that a zombie met a player; called by Zombie Service. A professor zombie also requests an exam for the player from Exam Service; if that fails, no encounter is recorded. The lobby gets an `encounter_started` WebSocket event.
+Headers: `Authorization: Bearer <service_jwt>`
+Payload (only `player_id` is required; `zombie_type` defaults to `student_zombie`):
+
+```json
+{
+  "player_id": "player-uuid-123",
+  "zombie_type": "professor_zombie",
+  "zombie_id": "zombie-uuid-31",
+  "room_id": "exam-hall-3"
+}
+```
+
+Success Response (200 OK); for any other zombie `exam_requested` is `false` and `exam_id` is `null`:
+
+```json
+{
+  "encounter_id": "encounter-uuid-12",
+  "exam_requested": true,
+  "exam_id": "exam-uuid-14"
+}
+```
+
+Errors: `403 FORBIDDEN` (a player token), `409 EXAM_ALREADY_ACTIVE`, `422 VALIDATION_FAILED`, `503 NO_EXAM_AVAILABLE`, `503 SERVICE_UNAVAILABLE`
 
 #### Zombie Action **[internal]**
 
