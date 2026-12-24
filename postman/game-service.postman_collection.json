@@ -99,7 +99,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "game", "lobbies"]
             },
-            "description": "Not in the contract; added so the seeded data is visible and the service is CRUD-complete."
+            "description": "Every lobby, newest first, whatever its status."
           }
         },
         {
@@ -171,6 +171,84 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "game", "lobbies", "{{lobbyId}}", "join"]
             }
+          }
+        },
+        {
+          "name": "POST .../leave - second player",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('second player is out', () => pm.expect(pm.response.json().players).to.not.include(pm.collectionVariables.get('playerTwoId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"player_id\": \"{{playerTwoId}}\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/game/lobbies/{{lobbyId}}/leave",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "game", "lobbies", "{{lobbyId}}", "leave"]
+            },
+            "description": "If the host leaves, the next player to have joined becomes the host; when the last player leaves, the lobby is closed."
+          }
+        },
+        {
+          "name": "POST .../leave again - 409 NOT_A_MEMBER",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('NOT_A_MEMBER', () => pm.expect(pm.response.json().error).to.eql('NOT_A_MEMBER'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"player_id\": \"{{playerTwoId}}\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/game/lobbies/{{lobbyId}}/leave",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "game", "lobbies", "{{lobbyId}}", "leave"]
+            },
+            "description": "The second player already left."
+          }
+        },
+        {
+          "name": "POST .../join - second player comes back",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('second player is in again', () => pm.expect(pm.response.json().players).to.include(pm.collectionVariables.get('playerTwoId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"player_id\": \"{{playerTwoId}}\"\n}" },
+            "url": {
+              "raw": "{{baseUrl}}/api/game/lobbies/{{lobbyId}}/join",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "game", "lobbies", "{{lobbyId}}", "join"]
+            },
+            "description": "The trades and the professor's exam below need the second player in the lobby."
           }
         }
       ]
