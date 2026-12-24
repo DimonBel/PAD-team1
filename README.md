@@ -36,7 +36,7 @@ The same architecture as a clean drawing:
 
 ![Architecture diagram, v3](./docs/architecture-v3.png)
 
-> **Where the code lives.** The diagrams show the whole stack. This repository has the saga coordinator (the `MessageBroker-team1` submodule, 5.0.0, with its saga log in `broker-db`), the services that serve the saga steps (player-service and game-service 5.0.0, see [player-service and game-service 5.0.0](#player-service-and-game-service-500); exam-service and world-service 5.0.0), the replicated databases (`db-replication/`), and `etl-service` 5.0.0 (the `ETL-team1` submodule) with `warehouse-db` (see [etl-service 5.0.0](#etl-service-500)). The Gateway 5.1.0 (the `Gateway-team1` submodule) runs with its Redis cache, `cache-1..3` (see [Cache and sessions](#cache-and-sessions-gateway-510)). The monitoring stack is not yet in this compose. On the diagrams, `Message-Broker/` is the `MessageBroker-team1` submodule.
+> **Where the code lives.** The diagrams show the whole stack. This repository has the saga coordinator (the `MessageBroker-team1` submodule, 5.0.0, with its saga log in `broker-db`), the services that serve the saga steps (player-service and game-service 5.0.0, see [player-service and game-service 5.0.0](#player-service-and-game-service-500); exam-service and world-service 5.0.0), the replicated databases (`db-replication/`), and `etl-service` 5.0.0 (the `ETL-team1` submodule) with `warehouse-db` (see [etl-service 5.0.0](#etl-service-500)). The Gateway 5.1.0 (the `Gateway-team1` submodule) runs with its Redis cache, `cache-1..3` (see [Cache and sessions](#cache-and-sessions-gateway-510)). The monitoring stack runs with it too, configured in `monitoring/` (see [Monitoring](#monitoring)). On the diagrams, `Message-Broker/` is the `MessageBroker-team1` submodule.
 
 ### Database replication and failover
 
@@ -71,7 +71,7 @@ Every operation that changes more than one service's database runs as a long-run
 
 ### Observability
 
-Prometheus scrapes metrics, Alloy ships every container's logs to Loki, and Grafana shows both. Every component also writes to the shared log volume the Gateway merges.
+Prometheus scrapes metrics, Alloy ships every container's logs to Loki, and Grafana shows both (see [Monitoring](#monitoring)). Every component except the Message Broker also writes to the shared log volume the Gateway merges (see [Logs](#logs)).
 
 ![Observability](./docs/diagrams/07-observability.svg)
 
@@ -130,7 +130,7 @@ flowchart LR
 | Service → broker → subscribers (topics) | gRPC `events.v1.Events/Publish`, delivered with `events.v1.Events/Deliver`. `exam.passed` goes to World and Crafting, `world.wing_unlocked` to Crafting. `world.resource_node_created` and `zombie.killed` are published, but no service subscribes to them yet. |
 | Service → Service Discovery | REST: registration with its gRPC address and topics, then heartbeats. The broker reads it every 5 s. |
 | Client ↔ Player / Game Service | WebSocket. The client asks the Gateway for a ticket (`POST /api/players/{player_id}/connect`, `POST /api/game/lobbies/{lobby_id}/connect`), then connects to the service with it. |
-| Every service → shared log volume → Gateway | Each instance writes JSON lines to its own file; `GET /api/logs` on the Gateway merges them. |
+| Every service → shared log volume → Gateway | Each instance writes JSON lines to its own file; `GET /api/logs` on the Gateway merges them (see [Logs](#logs)). The Message Broker writes no file. |
 
 The WebSocket carries live events: presence, friends and trades from Player Service, and action progress, zombie attacks and day/night changes from Game Service (see [WebSocket Connection](#websocket-connection)).
 
@@ -246,7 +246,7 @@ PubSub is local to each instance.
 #### player-service and game-service 4.0.1
 
 Version 4.0.1 of both services adds three things, each off until configured. The compose turns on
-the first two and leaves file logging off.
+all three.
 
 - **A gRPC server** (`player.v1.Players`, `game.v1.Games`) on `GRPC_PORT` (`50051`, never
   published), reached through the Message Broker at the `grpc_url` the service registers.
@@ -258,7 +258,7 @@ the first two and leaves file logging off.
 
 `docker-compose.yaml` sets `GRPC_PORT` for both and `BROKER_GRPC_URL` (`message-broker:9090`) for
 game-service, so game-service's calls go over gRPC through the broker; `BROKER_GRPC_URL=` (empty)
-in `.env` keeps them on REST. It does not set `LOG_DIR`, so the file logs stay off. The Gateway
+in `.env` keeps them on REST. It sets `LOG_DIR` for both (see [Logs](#logs)). The Gateway
 (5.1.0) sends its own traffic through the broker too, by default (`GATEWAY_BROKER_URL`).
 
 #### player-service and game-service 5.0.0
@@ -412,6 +412,66 @@ are its load figures, the same as base-service's and crafting-service's.
 
 Their API routes answer `401` when called directly, because they only accept requests that
 came through the API Gateway (see [What each image needs](#what-each-image-needs)).
+
+### Logs
+
+There are three ways to read the logs:
+
+| Where | What it has | Needs |
+| --- | --- | --- |
+| `GET /api/logs` on the Gateway | one download with the lines of every service, filtered | `LOGS_ADMIN_KEY` in `.env` |
+| Grafana, http://localhost:3000 | the output of every container, live (see [Monitoring](#monitoring)) | nothing |
+| `docker compose logs <service>` | the output of one service's containers | nothing |
+
+**Downloading them.** Set `LOGS_ADMIN_KEY` in `.env` (`openssl rand -hex 32`) and run
+`docker compose up -d` again. While it is empty the Gateway answers `404` on both routes; with it set, a
+request without the right `X-Admin-Key` gets `401`.
+
+```bash
+# which files there are: one per instance
+curl -H "X-Admin-Key: $LOGS_ADMIN_KEY" http://localhost:8080/api/logs/files
+# warnings and errors of the last hour, saved as logs-<time>.ndjson
+curl -OJ -H "X-Admin-Key: $LOGS_ADMIN_KEY" "http://localhost:8080/api/logs?level=warn&since=1h"
+# one request, across the Gateway and every service it reached
+curl -H "X-Admin-Key: $LOGS_ADMIN_KEY" "http://localhost:8080/api/logs?request_id=<X-Request-Id>"
+```
+
+In PowerShell, use `curl.exe` and `$env:LOGS_ADMIN_KEY`, or paste the key.
+
+The answer is NDJSON, one line per log line in time order, with the service and the instance that wrote it:
+
+```json
+{"service":"zombie-service","instance":"46fb05f7d900","ts":"2026-12-24T12:17:02.144Z","level":"info","msg":"registered with service discovery","id":"zombie-service-09b540ce2125","url":"http://46fb05f7d900:4003","discovery":"http://service-discovery:8500"}
+```
+
+Filters, all optional: `service`, `instance`, `level` (this level and above), `since` / `until` (`15m`, `2h`,
+`1d` or an ISO time), `request_id`, `q` (text) and `limit` (the newest N lines, 10000 by default). They are
+described in the [Gateway's README](https://github.com/DimonBel/Gateway-team1#log-download).
+
+The compose sets `LOG_DIR=/var/log/pad` for the services, on the shared `logs` volume, and each
+instance writes `<service>/<instance>.log` there. Past `LOG_FILE_MAX_MB` (10) a file is renamed to
+`<instance>.log.1`. The files outlive their containers, so the logs of a removed replica can still be
+downloaded. message-broker 5.0.0 has no file logging, so its lines are not in the download: read them in Grafana
+or with `docker compose logs message-broker`.
+
+### Monitoring
+
+`docker compose up -d` also starts the monitoring stack, configured in `monitoring/`:
+
+| Tool | Address | What it does |
+| --- | --- | --- |
+| Grafana | http://localhost:3000 (`GRAFANA_HOST_PORT`) | dashboards and log search. No login needed to look; to edit, log in with `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus | http://localhost:9095 (`PROMETHEUS_HOST_PORT`) | scrapes the Message Broker, etl-service and the 24 Patroni nodes every 5 s |
+| Loki | inside the network only | keeps the logs of every container |
+| Alloy | inside the network only | reads the output of this compose project's containers through the Docker socket and sends it to Loki |
+
+Both ports are published on `127.0.0.1` only. Grafana has two dashboards:
+
+- **PAD platform**, the home page: requests, failed answers and latency per service, load per instance, the log
+  lines, the database clusters and the sagas. **Service** and **Log text** at the top filter the log lines; paste an
+  `X-Request-Id` into **Log text** to follow one request across services.
+- **PAD data warehouse**: the ETL runs, and figures from `warehouse-db`. Those are read as `dw_reader`, so they need
+  `WAREHOUSE_READER_PASSWORD` set before the warehouse's first start.
 
 ### Running before the whole team is up
 
