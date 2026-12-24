@@ -317,18 +317,24 @@ that service alone. See its README.
 
 ### Ports
 
+The ones without a remark are published on the host.
+
 | Service | Port |
 | --- | --- |
 | player-service | 4001 |
 | game-service | 4002 |
-| zombie-service | 4003 |
+| zombie-service | 4003, inside the network only (2 replicas) |
 | world-service | 4004, inside the network only (2 replicas) |
 | exam-service | 4005, inside the network only (2 replicas) |
-| resource-service | 4006 |
+| resource-service | 4006, inside the network only (2 replicas) |
 | base-service | 4007, inside the network only (2 replicas) |
 | crafting-service | 4008, inside the network only (2 replicas) |
 | gateway | 8080 |
 | service-discovery | 8500 |
+| message-broker | 8090, on `127.0.0.1` only (`BROKER_HOST_PORT`); gRPC on 9090, inside the network only |
+| etl-service | 8100, on `127.0.0.1` only (`ETL_HOST_PORT`) |
+| warehouse-db | 5440, on `127.0.0.1` only (`WAREHOUSE_DB_HOST_PORT`) |
+| pgAdmin | 5050, on `127.0.0.1` only (`PGADMIN_HOST_PORT`), started with `--profile dbadmin` |
 
 base-service, crafting-service, zombie-service, resource-service and game-service answer
 `GET /health`; player-service answers `GET /api/health`.
@@ -364,11 +370,17 @@ The compose runs Service Discovery 4.0.0, [`dimon1/service-discovery:4.0.0`](htt
 registry and the health checks it keeps the topics each service registers, which the Message Broker
 reads, and with `DISCORD_WEBHOOK_URL` set it also says when an instance is back up.
 
-The other Ruby services use their own ports:
+zombie-service and resource-service run as two replicas each too and publish no host port. Their
+images have no `curl`, so ask with Ruby (`--index 2` for the second replica):
 
 ```bash
-curl http://localhost:4003/health  # zombie-service
-curl http://localhost:4006/health  # resource-service
+docker compose exec zombie-service ruby -rnet/http -e 'puts Net::HTTP.get(URI("http://localhost:4003/health"))'
+docker compose exec resource-service ruby -rnet/http -e 'puts Net::HTTP.get(URI("http://localhost:4006/health"))'
+```
+
+game-service and player-service run as one instance each, on their host ports:
+
+```bash
 curl http://localhost:4002/health  # game-service
 curl http://localhost:4001/api/health  # player-service, note the /api prefix
 ```
