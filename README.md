@@ -154,8 +154,10 @@ In Lab 3, the Gateway also routed service-to-service calls over REST and balance
 
 ## Running the platform
 
-Everything runs from images published on Docker Hub. You do not need Ruby, Elixir or a
-local Postgres, only Docker and Docker Compose.
+Every service runs from an image published on Docker Hub. The one image that is not published is the
+Patroni image of the 24 database nodes: the first `docker compose up` builds it on your machine
+(see [The Patroni image](#the-patroni-image)). You do not need Ruby, Elixir or a local Postgres, only
+Docker and Docker Compose.
 
 ```bash
 cp .env.example .env     # then fill in every secret
@@ -170,6 +172,24 @@ Each service brings up its own Postgres on its own named volume and migrates its
 first boot. The Ruby services also seed their catalog on boot; exam-service and
 world-service start empty, and their demo data is loaded separately (see
 [Database scripts](#database-scripts)). Nothing else to run.
+
+### The Patroni image
+
+The database nodes (`<service>-db-1..3`) run `pad-team1/patroni:local`, built from
+[`db-replication/patroni`](db-replication/patroni/Dockerfile): `postgres:16-bookworm` with Patroni
+4.0.11. The first `docker compose up -d` builds it once, before the databases start, and later starts
+reuse it. The build installs packages with `apt` and `pip`, so it needs internet access.
+
+`docker compose pull` skips this image, and `docker compose up --no-build` fails with
+`No such image` until it is built. To build it on its own, or again after a change in
+`db-replication/patroni`:
+
+```bash
+docker compose build exam-db-1     # the one node with a build section; the other 23 use its image
+```
+
+To run another tag, set `PATRONI_IMAGE` in `.env`. The compose never pulls this image, so a tag from a
+registry needs a `docker pull` first.
 
 ### Published images
 

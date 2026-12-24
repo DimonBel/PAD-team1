@@ -1,7 +1,7 @@
 # Runs the team's services from the images published on Docker Hub.
 # Nothing here builds from a Dockerfile on purpose: the images are the artefact. The one exception
 # is the Patroni image of the replicated databases (db-replication/patroni), built once on the first
-# `docker compose up`; PATRONI_IMAGE can point at a published tag instead.
+# `docker compose up`; PATRONI_IMAGE can name another tag, which has to be on the machine already.
 #
 #   cp .env.example .env     # then fill in every secret
 #   docker compose up -d
@@ -19,7 +19,7 @@
 #   docker compose exec zombie-service ruby -rnet/http -e 'puts Net::HTTP.get(URI("http://localhost:4003/health"))'
 
 # Every service runs a published Docker Hub image (pull_policy: always): `docker compose up` pulls the
-# newest build of each tag and never builds anything locally. Use GATEWAY_IMAGE / SERVICE_DISCOVERY_IMAGE /
+# newest build of each tag and builds only the Patroni image. Use GATEWAY_IMAGE / SERVICE_DISCOVERY_IMAGE /
 # PLAYER_IMAGE / GAME_IMAGE in .env to pin another tag.
 # ------------------------------------------------------- database replication (Lab 5)
 # Every service's database is a Patroni cluster of three Postgres nodes: one leader and two
@@ -38,7 +38,7 @@ x-etcd: &etcd
     retries: 10
 
 # The nodes run the image exam-db-1 builds (only one service builds it, so the nodes don't race to
-# tag the same image).
+# tag the same image). It is not on Docker Hub, so it is never pulled.
 x-patroni: &patroni
   image: ${PATRONI_IMAGE:-pad-team1/patroni:local}
   pull_policy: never
