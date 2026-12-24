@@ -157,6 +157,16 @@ In Lab 3, the Gateway also routed service-to-service calls over REST and balance
 Everything runs from images published on Docker Hub. You do not need Ruby, Elixir or a
 local Postgres, only Docker and Docker Compose.
 
+**What you need access to.** Only this repository: the images are public, and everything the compose
+mounts is in here. The 12 submodules (the services, `Gateway-team1`, `Service-Discovery-team1`,
+`MessageBroker-team1` and `ETL-team1`) are the source code, in private repositories that only the team can
+read. Nothing below needs them, except [building from source](#building-exam-service--world-service-from-source).
+
+- Clone without `--recurse-submodules`: without access it stops with `Repository not found`. The submodule
+  folders stay empty, which is fine.
+- Links into those folders or repositories (the services' own READMEs, the Gateway's `config/routes.json`)
+  open only for the team. This README and [`proto/`](proto/) have the API contracts.
+
 ```bash
 cp .env.example .env     # then fill in every secret
 docker compose up -d
@@ -284,23 +294,23 @@ In `docker-compose.yaml`:
 
 | Container | Host port | What |
 | --- | --- | --- |
-| `warehouse-db` | `127.0.0.1:5440` | PostgreSQL 16 holding the star schema (`dw.dim_*`, `dw.fact_*`, views `dw.v_*`), on the `warehouse-pgdata` volume. On its first start it runs `ETL-team1/initdb/01-reader.sh`, which creates `dw_reader`, a read-only role, when `WAREHOUSE_READER_PASSWORD` is set |
+| `warehouse-db` | `127.0.0.1:5440` | PostgreSQL 16 holding the star schema (`dw.dim_*`, `dw.fact_*`, views `dw.v_*`), on the `warehouse-pgdata` volume. On its first start it runs [`deploy/warehouse/01-reader.sh`](deploy/warehouse/01-reader.sh), which creates `dw_reader`, a read-only role, when `WAREHOUSE_READER_PASSWORD` is set |
 | `etl-service` | `127.0.0.1:8100` | `dimon1/etl-service:5.0.0` (`ETL_IMAGE` to pin another tag). Reads every service database from its replicas on `:5433`, every `ETL_INTERVAL_S` seconds (60) |
 
-Set `WAREHOUSE_DB_PASSWORD` in `.env` (the compose refuses to start without it). `WAREHOUSE_READER_PASSWORD` and `ETL_ADMIN_KEY` are optional; see `.env.example`. The `initdb` script comes from the submodule, so check it out first:
+Set `WAREHOUSE_DB_PASSWORD` in `.env` (the compose refuses to start without it). `WAREHOUSE_READER_PASSWORD` and `ETL_ADMIN_KEY` are optional; see `.env.example`. The submodule is not needed: `deploy/warehouse/` has a copy of its `initdb` script.
 
 ```bash
-git submodule update --init ETL-team1
 docker compose up -d warehouse-db etl-service
 curl http://localhost:8100/health
 curl -X POST -H "X-Admin-Key: $ETL_ADMIN_KEY" http://localhost:8100/v1/runs   # a run now
 docker compose exec warehouse-db psql -U warehouse -d warehouse -c "SELECT * FROM dw.v_player_progress LIMIT 10"
 ```
 
-To update the submodule to a newer release:
+To update the submodule to a newer release (team only), and the script's copy with it:
 
 ```bash
-git submodule update --remote ETL-team1
+git submodule update --init --remote ETL-team1
+cp ETL-team1/initdb/01-reader.sh deploy/warehouse/
 ```
 
 #### Building exam-service / world-service from source
