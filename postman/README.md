@@ -210,13 +210,14 @@ Last run against a freshly migrated and seeded database:
 | exam-service | 35 | 62 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row; folder 4 skipped) |
 | world-service | 36 | 67 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row) |
 | player-service | 31 | 27 | 22 (shared stack, `base_url` `:4001`: direct calls refused, no `/api/_dev` routes; see above) |
-| game-service | 19 | 43 | 5 (shared stack through the Gateway, real tokens, exam/world seeds loaded; the five are listed above) |
+| game-service | 19 | 43 | 5 (shared stack through the Gateway, real tokens, exam/world seeds loaded; the five are listed above; before the three `leave` / join-again requests were added) |
 
 The player-service and game-service collections are the ones each service already ships in
-its own repository (`postman.json` on `main`), copied here unchanged except for the base URL
-(4001 and 4002 instead of each service's standalone default of 4000). Both services now accept
-only requests that came through the Gateway, so the collections need the changes in #175 to
-run clean on the shared stack.
+its own repository (`postman.json` on `main`), copied here with the base URL changed
+(4001 and 4002 instead of each service's standalone default of 4000) and, for game-service, the
+`leave` requests added. Both services now accept
+only requests that came through the Gateway: game-service's collection runs through it with
+`baseUrl` set (see above), player-service's doesn't work on the shared stack yet.
 
 ## A note on ordering
 
