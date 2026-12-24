@@ -527,10 +527,6 @@ Watch them with `docker compose logs -f exam-service world-service`.
 ```bash
 newman run postman/base-service.postman_collection.json \
   --env-var playerToken="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN"
-newman run postman/zombie-service.postman_collection.json \
-  --env-var playerToken="$PLAYER_TOKEN" --env-var serviceToken="$SERVICE_TOKEN"
-newman run postman/resource-service.postman_collection.json \
-  --env-var serviceToken="$SERVICE_TOKEN"
 ```
 
 base-service and crafting-service publish no host port, so their `00 Health` request can't reach
@@ -549,15 +545,17 @@ Tokens come from the service itself:
 ```bash
 docker compose exec base-service bundle exec rake token:player
 docker compose exec base-service bundle exec rake token:service
-docker compose exec zombie-service bundle exec rake token:player
-docker compose exec zombie-service bundle exec rake token:service
-docker compose exec resource-service bundle exec rake token:service
 ```
 
-The exam-service and world-service collections sign their own tokens in a pre-request
-script. They only need the same secrets as your `.env`:
+The zombie-service, resource-service, exam-service and world-service collections go through the
+Gateway and sign their own tokens in a pre-request script. They only need the same secrets as
+your `.env`:
 
 ```bash
+newman run postman/zombie-service.postman_collection.json \
+  --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
+newman run postman/resource-service.postman_collection.json \
+  --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 newman run postman/exam-service.postman_collection.json \
   --env-var jwt_secret="$JWT_SECRET" --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 newman run postman/world-service.postman_collection.json \
