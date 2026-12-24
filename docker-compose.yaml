@@ -1,7 +1,5 @@
 # Runs the team's services from the images published on Docker Hub.
-# Nothing here builds from a Dockerfile on purpose: the images are the artefact. The one exception
-# is the Patroni image of the replicated databases (db-replication/patroni), built once on the first
-# `docker compose up`; PATRONI_IMAGE can name another tag, which has to be on the machine already.
+# Nothing here builds from a Dockerfile on purpose: the images are the artefact.
 #
 #   cp .env.example .env     # then fill in every secret
 #   docker compose up -d
@@ -19,7 +17,7 @@
 #   docker compose exec zombie-service ruby -rnet/http -e 'puts Net::HTTP.get(URI("http://localhost:4003/health"))'
 
 # Every service runs a published Docker Hub image (pull_policy: always): `docker compose up` pulls the
-# newest build of each tag and builds only the Patroni image. Use GATEWAY_IMAGE / SERVICE_DISCOVERY_IMAGE /
+# newest build of each tag and never builds anything locally. Use GATEWAY_IMAGE / SERVICE_DISCOVERY_IMAGE /
 # PLAYER_IMAGE / GAME_IMAGE in .env to pin another tag.
 # ------------------------------------------------------- database replication (Lab 5)
 # Every service's database is a Patroni cluster of three Postgres nodes: one leader and two
@@ -37,11 +35,11 @@ x-etcd: &etcd
     timeout: 3s
     retries: 10
 
-# The nodes run the image exam-db-1 builds (only one service builds it, so the nodes don't race to
-# tag the same image). It is not on Docker Hub, so it is never pulled.
+# The nodes' image is built from db-replication/patroni and published for linux/amd64 and linux/arm64.
+# It is pulled only when it is not on the machine yet, so PATRONI_IMAGE can also name a local build.
 x-patroni: &patroni
-  image: ${PATRONI_IMAGE:-pad-team1/patroni:local}
-  pull_policy: never
+  image: ${PATRONI_IMAGE:-tukaram40k/patroni:4.0.11}
+  pull_policy: missing
   restart: unless-stopped
   depends_on:
     etcd-1:
@@ -450,7 +448,6 @@ services:
   # `mix test` uses exam-service's own docker-compose.yml, which keeps a single Postgres with a port.
   exam-db-1:
     <<: *patroni
-    build: ./db-replication/patroni
     environment:
       <<: *patroni-env
       PATRONI_SCOPE: exam

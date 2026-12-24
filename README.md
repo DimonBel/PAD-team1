@@ -154,10 +154,8 @@ In Lab 3, the Gateway also routed service-to-service calls over REST and balance
 
 ## Running the platform
 
-Every service runs from an image published on Docker Hub. The one image that is not published is the
-Patroni image of the 24 database nodes: the first `docker compose up` builds it on your machine
-(see [The Patroni image](#the-patroni-image)). You do not need Ruby, Elixir or a local Postgres, only
-Docker and Docker Compose.
+Everything runs from images published on Docker Hub. You do not need Ruby, Elixir or a
+local Postgres, only Docker and Docker Compose.
 
 ```bash
 cp .env.example .env     # then fill in every secret
@@ -172,24 +170,6 @@ Each service brings up its own Postgres on its own named volume and migrates its
 first boot. The Ruby services also seed their catalog on boot; exam-service and
 world-service start empty, and their demo data is loaded separately (see
 [Database scripts](#database-scripts)). Nothing else to run.
-
-### The Patroni image
-
-The database nodes (`<service>-db-1..3`) run `pad-team1/patroni:local`, built from
-[`db-replication/patroni`](db-replication/patroni/Dockerfile): `postgres:16-bookworm` with Patroni
-4.0.11. The first `docker compose up -d` builds it once, before the databases start, and later starts
-reuse it. The build installs packages with `apt` and `pip`, so it needs internet access.
-
-`docker compose pull` skips this image, and `docker compose up --no-build` fails with
-`No such image` until it is built. To build it on its own, or again after a change in
-`db-replication/patroni`:
-
-```bash
-docker compose build exam-db-1     # the one node with a build section; the other 23 use its image
-```
-
-To run another tag, set `PATRONI_IMAGE` in `.env`. The compose never pulls this image, so a tag from a
-registry needs a `docker pull` first.
 
 ### Published images
 
@@ -207,8 +187,11 @@ registry needs a `docker pull` first.
 | service-discovery | [`dimon1/service-discovery:4.0.0`](https://hub.docker.com/r/dimon1/service-discovery) | Dmitrii Belih |
 | message-broker | [`dimon1/message-broker:5.0.0`](https://hub.docker.com/r/dimon1/message-broker) | Dmitrii Belih |
 | etl-service | [`dimon1/etl-service:5.0.0`](https://hub.docker.com/r/dimon1/etl-service) | Dmitrii Belih |
+| the database nodes (`<service>-db-1..3`) | [`tukaram40k/patroni:4.0.11`](https://hub.docker.com/r/tukaram40k/patroni) | Ivan Rudenco |
 
-The tag is the service version, so `cobili/base-service:3.0.0` is version 3.0.0.
+The tag is the service version, so `cobili/base-service:3.0.0` is version 3.0.0. The database nodes' tag is
+the Patroni version; the image is built from [`db-replication/patroni`](db-replication/patroni/Dockerfile)
+(see [db-replication/README.md](db-replication/README.md)).
 
 **message-broker:** 5.0.0 is the latest published image (`latest` too, linux/amd64 and linux/arm64), from the `main` branch of [DimonBel/MessageBroker-team1](https://github.com/DimonBel/MessageBroker-team1), release PR DimonBel/MessageBroker-team1#34. It adds the saga coordinator: the long-running sagas run by the broker, with the saga log in PostgreSQL. The previous release is 4.2.0. `docker-compose.yaml` runs this published image (`BROKER_IMAGE` pins another tag). The `MessageBroker-team1` submodule is pinned at the same 5.0.0 release on `main` (`dd80892`), for reading the code.
 `docker-compose.yaml` pins the version rather than `latest`, so a run is reproducible.
