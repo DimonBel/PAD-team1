@@ -163,6 +163,18 @@ services:
     ports:
       - "127.0.0.1:${PGADMIN_HOST_PORT:-5050}:80"
 
+  # ------------------------------------------------------------ shared log volume (Lab 4)
+  # The services write their log files to the `logs` volume, one directory per service, and the
+  # gateway serves them at GET /api/logs (README, "Logs"). They run as different non-root users,
+  # so the volume root is opened up once here (sticky, like /tmp). message-broker 5.0.0 has no
+  # file logging: its lines are in Loki and `docker compose logs` only.
+  logs-init:
+    image: busybox:1.37
+    pull_policy: always
+    command: ["chmod", "1777", "/var/log/pad"]
+    volumes:
+      - logs:/var/log/pad
+
   # ----------------------------------------------------------- service-discovery
   # 4.0.0 (the Service-Discovery-team1 submodule), for linux/amd64 and linux/arm64. Besides the
   # registry and the health checks it keeps the topics each service listens to (GET /topics,
@@ -171,10 +183,16 @@ services:
     image: ${SERVICE_DISCOVERY_IMAGE:-dimon1/service-discovery:4.0.0}
     pull_policy: always
     restart: unless-stopped
+    depends_on:
+      logs-init:
+        condition: service_completed_successfully
     environment:
       PORT: "8500"
       # debug also logs a summary of every health sweep.
       LOG_LEVEL: ${SD_LOG_LEVEL:-info}
+      # Log lines also go to <LOG_DIR>/service-discovery/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
       # Empty: registration is open. Set it to require X-Discovery-Key on writes;
       # every service below sends the same value.
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
@@ -184,6 +202,8 @@ services:
       ALERT_COOLDOWN_MS: ${ALERT_COOLDOWN_MS:-60000}
       # Periodic all-services digest on the same webhook: 0 = off, otherwise every this many ms.
       DIGEST_INTERVAL_MS: ${DIGEST_INTERVAL_MS:-0}
+    volumes:
+      - logs:/var/log/pad
     ports:
       - "${SERVICE_DISCOVERY_HOST_PORT:-8500}:8500"
     healthcheck:
@@ -247,6 +267,8 @@ services:
     image: cobili/base-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       base-db:
         condition: service_healthy
     environment:
@@ -271,6 +293,11 @@ services:
       APP_ENV: production
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/base-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${BASE_REPLICAS:-2}
 
@@ -329,6 +356,8 @@ services:
     image: cobili/crafting-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       crafting-db:
         condition: service_healthy
     environment:
@@ -352,6 +381,11 @@ services:
       APP_ENV: production
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/crafting-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${CRAFTING_REPLICAS:-2}
   # --------------------------------------------------------------- world-service
@@ -412,6 +446,8 @@ services:
     image: alexandramihalevschi/world-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       world-db:
         condition: service_healthy
     environment:
@@ -437,9 +473,14 @@ services:
       GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8080}
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/world-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
       # Lab 5: a placed resource node's point is made by the resource-node saga on the Message Broker
       # once the service runs in broker mode (BROKER_URL); off keeps the old notification either way.
       SAGAS: ${WORLD_SAGAS:-on}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${WORLD_REPLICAS:-2}
 
@@ -502,6 +543,8 @@ services:
     image: alexandramihalevschi/exam-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       exam-db:
         condition: service_healthy
     environment:
@@ -527,9 +570,14 @@ services:
       GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8080}
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/exam-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
       # Lab 5: a passed exam's XP and wing run as the exam-passed saga on the Message Broker once
       # the service runs in broker mode (BROKER_URL); off keeps the old notifications either way.
       SAGAS: ${EXAM_SAGAS:-on}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${EXAM_REPLICAS:-2}
 
@@ -589,6 +637,8 @@ services:
     image: tukaram40k/zombie-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       zombie-db:
         condition: service_healthy
     environment:
@@ -611,6 +661,11 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/zombie-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${ZOMBIE_REPLICAS:-2}
 
@@ -670,6 +725,8 @@ services:
     image: tukaram40k/resource-service:5.0.0
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       resource-db:
         condition: service_healthy
     environment:
@@ -685,6 +742,11 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/resource-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+    volumes:
+      - logs:/var/log/pad
     deploy:
       replicas: ${RESOURCE_REPLICAS:-2}
 
@@ -744,6 +806,8 @@ services:
     image: ${PLAYER_IMAGE:-dimon1/player-service:5.0.0}
     pull_policy: always
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       player-db:
         condition: service_healthy
     environment:
@@ -778,6 +842,11 @@ services:
       # Registers http://<container id>:4001 with healthPath /api/health.
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/player-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+    volumes:
+      - logs:/var/log/pad
     # Single instance on its host port: clients connect to its WebSocket directly.
     ports:
       - "4001:4001"
@@ -846,6 +915,8 @@ services:
     command: ["sh", "/app/bin/server"]
 
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       game-db:
         condition: service_healthy
 
@@ -878,6 +949,12 @@ services:
       GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:?set GATEWAY_SHARED_SECRET in .env}
       SERVICE_DISCOVERY_URL: ${SERVICE_DISCOVERY_URL:-http://service-discovery:8500}
       DISCOVERY_SECRET: ${DISCOVERY_SECRET:-}
+      # Log lines also go to <LOG_DIR>/game-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+
+    volumes:
+      - logs:/var/log/pad
 
     # Single instance on its host port: clients connect to its WebSocket directly.
     ports:
@@ -1008,6 +1085,8 @@ services:
     pull_policy: always
     restart: unless-stopped
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       warehouse-db:
         condition: service_healthy
       # The sources only need to exist: a database that is down fails only its own tables for a
@@ -1031,6 +1110,9 @@ services:
     environment:
       PORT: "8100"
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Log lines also go to <LOG_DIR>/etl-service/<instance>.log, for GET /api/logs.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
       WAREHOUSE_URL: postgres://${WAREHOUSE_DB_USER:-warehouse}:${WAREHOUSE_DB_PASSWORD}@warehouse-db:5432/${WAREHOUSE_DB_NAME:-warehouse}
       # Each service's own database user, on :5433, so the ETL reads from the replicas and never
       # loads a leader. Its connections are read-only (default_transaction_read_only).
@@ -1047,6 +1129,8 @@ services:
       ETL_RECONCILE_EVERY: ${ETL_RECONCILE_EVERY:-10}
       # X-Admin-Key for POST /v1/runs. Empty: runs can't be started over HTTP.
       ETL_ADMIN_KEY: ${ETL_ADMIN_KEY:-}
+    volumes:
+      - logs:/var/log/pad
     ports:
       - "127.0.0.1:${ETL_HOST_PORT:-8100}:8100"
     healthcheck:
@@ -1080,6 +1164,8 @@ services:
     container_name: gateway
     restart: unless-stopped
     depends_on:
+      logs-init:
+        condition: service_completed_successfully
       service-discovery:
         condition: service_healthy
       # The cache only needs to exist: with a node down the gateway skips it (X-Cache: BYPASS).
@@ -1128,6 +1214,13 @@ services:
       # GET answers cached too (X-Cache: HIT/MISS). Set GATEWAY_BROKER_URL empty to go straight to
       # the services.
       BROKER_URL: ${GATEWAY_BROKER_URL-http://message-broker:8090}
+      # GET /api/logs merges every file on the shared log volume into one download, and the
+      # gateway writes its own lines there too. Needed in X-Admin-Key; empty, it is not served.
+      LOG_DIR: /var/log/pad
+      LOG_FILE_MAX_MB: ${LOG_FILE_MAX_MB:-10}
+      LOGS_ADMIN_KEY: ${LOGS_ADMIN_KEY:-}
+    volumes:
+      - logs:/var/log/pad
     ports:
       - "${GATEWAY_HOST_PORT:-8080}:8080"
 
@@ -1162,3 +1255,6 @@ volumes:
   resource-pg-3:
 
   warehouse-pgdata:
+
+  # Every service's log files, for GET /api/logs.
+  logs:
