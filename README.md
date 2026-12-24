@@ -204,11 +204,11 @@ uncomment.
 | Service | Required env (from `.env`) | Notes |
 | --- | --- | --- |
 | base-service, crafting-service | `*_DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET`, `GATEWAY_SECRET` | They no longer read `Authorization`: the gateway validates the token and they authorize from `X-Gateway-Secret` plus `X-Player-Id` / `X-Roles` / `X-Service-Name`. Reach them through the gateway, they publish no host port. Two replicas each (`BASE_REPLICAS`, `CRAFTING_REPLICAS`). `BASE_MOCK_MODE` / `CRAFTING_MOCK_MODE` default to `false` here, since mock state is per replica; `GATEWAY_URL` defaults to `http://gateway:8080`; `SERVICE_DISCOVERY_URL` and `DISCOVERY_SECRET` for registration |
-| zombie-service | `ZOMBIE_DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET` | `MOCK_MODE` optional, defaults to `true`; also calls Player, Resource and World Services |
+| zombie-service | `ZOMBIE_DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET` | `MOCK_MODE` optional, defaults to `true`: built-in stand-ins answer for the Player, Resource and World Services. `false` calls the real ones |
 | resource-service | `RESOURCE_DB_PASSWORD`, `JWT_SECRET`, `SERVICE_JWT_SECRET` | Service-to-service JWT authentication |
 | exam-service, world-service | `EXAM_DB_PASSWORD` / `WORLD_DB_PASSWORD`, `EXAM_SECRET_KEY_BASE` / `WORLD_SECRET_KEY_BASE`, `SERVICE_JWT_SECRET`, `GATEWAY_SECRET` | They don't verify JWTs: the API Gateway does, and forwards the caller as headers with `X-Gateway-Secret`, so a request without the right `GATEWAY_SECRET` gets `401`. Reach them through the gateway, they publish no host port. Two replicas each (`EXAM_REPLICAS`, `WORLD_REPLICAS`), restarted if they crash. Outbound calls go through the Gateway at `GATEWAY_URL` (default `http://gateway:8080`). The image migrates on start, safely when the replicas start together; no `command:` override is needed |
 | player-service | `PLAYER_DB_PASSWORD`, `PLAYER_SECRET_KEY_BASE`, `JWT_SECRET`, `SERVICE_JWT_SECRET` | It calls the shared service secret `INTERNAL_JWT_SECRET`, so `docker-compose.yaml` maps `SERVICE_JWT_SECRET` onto it — every service still signs the same tokens. Its entrypoint waits on Postgres and migrates before starting, so it also needs `POSTGRES_HOST` and the credentials as separate variables |
-| game-service | `GAME_DB_PASSWORD`, `GAME_SECRET_KEY_BASE`, `JWT_SECRET` | Has no service secret of its own: it checks for a `service` role in a token signed with `JWT_SECRET`. `GAME_BYPASS_AUTH` defaults to `false` here — the service's own default is `true`, which accepts unsigned requests. Its release start script ships without the executable bit, so `docker-compose.yaml` runs it as `sh /app/bin/server` |
+| game-service | `GAME_DB_PASSWORD`, `GAME_SECRET_KEY_BASE`, `JWT_SECRET` | Has no service secret of its own: it checks for a `service` role in a token signed with `JWT_SECRET`. `docker-compose.yaml` fixes `BYPASS_AUTH` to `false` — the service's own default is `true`, which accepts unsigned requests. Its release start script ships without the executable bit, so `docker-compose.yaml` runs it as `sh /app/bin/server` |
 
 #### player-service and game-service 3.2.2
 
@@ -486,7 +486,10 @@ services in this compose file.
 
 base-service, crafting-service and zombie-service ship with `MOCK_MODE`. While it is `true` they use
 built-in stand-ins for the services they depend on, so they run and can be tested on
-their own. Set it to `false` once the real services are in the compose file.
+their own.
+
+zombie-service still runs with it on here, so its calls don't reach the real player, resource and
+world services, although they are in this compose file. Set `MOCK_MODE=false` in `.env` to call them.
 
 base-service and crafting-service already run with it off here (`BASE_MOCK_MODE`,
 `CRAFTING_MOCK_MODE`): they run as replicas, and the stand-ins keep their stock and inventory in
