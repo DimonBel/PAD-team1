@@ -7,8 +7,8 @@ headless with [Newman](https://github.com/postmanlabs/newman).
 | --- | --- | --- |
 | `base-service.postman_collection.json` | base-service | `http://localhost:8080`, the API Gateway; `serviceUrl` for `00 Health` |
 | `crafting-service.postman_collection.json` | crafting-service | `http://localhost:8080`, the API Gateway; `serviceUrl` for `00 Health` |
-| `zombie-service.postman_collection.json` | zombie-service | `http://localhost:4003` |
-| `resource-service.postman_collection.json` | resource-service | `http://localhost:4006` |
+| `zombie-service.postman_collection.json` | zombie-service | `http://localhost:8080`, the API Gateway |
+| `resource-service.postman_collection.json` | resource-service | `http://localhost:8080`, the API Gateway |
 | `exam-service.postman_collection.json` | exam-service | `http://localhost:8080`, the API Gateway (collection variable is `base_url`) |
 | `player-service.postman_collection.json` | player-service | `http://localhost:4001` (collection variable is `base_url`); doesn't work on the shared stack yet, see below |
 | `game-service.postman_collection.json` | game-service | `http://localhost:4002` (collection variable is `baseUrl`); set it to `http://localhost:8080`, see below |
@@ -56,32 +56,24 @@ running inside the compose network (see Testing in the root README).
 Public endpoints take the player token; the ones the contract marks `[internal]`
 take the service token, and a player token on those correctly returns 401.
 
-**zombie-service** — start the service, then mint both tokens it expects:
+**zombie-service / resource-service** — nothing to mint by hand, but the Gateway must be running:
+both run as replicas with no host port, so the collections go through it. Set `jwt_secret` and
+`service_jwt_secret` to `JWT_SECRET` and `SERVICE_JWT_SECRET` from the root `.env` (they default to
+`change_me`, the `.env.example` placeholders); a pre-request script signs a service token and a
+player token with them.
 
-```bash
-docker compose exec zombie-service bundle exec rake token:service
-docker compose exec zombie-service bundle exec rake token:player
-```
-
-Paste them into `serviceToken` and `playerToken`. Zombie endpoints require the
-service token; the player token is used by the authentication folder to verify
-that it is rejected.
-
-**resource-service** — start the service, then mint its service token:
-
-```bash
-docker compose exec resource-service bundle exec rake token:service
-```
-
-Paste it into the collection variable `serviceToken`. All resource endpoints
-except health require the service token.
+Every route of the two services is service-only, so `01 Authentication` checks the Gateway's own
+answers: `401 UNAUTHORIZED` without a token, `404 ROUTE_NOT_FOUND` with a player's. `00 Health` asks
+Service Discovery (`discovery_url`, default `http://localhost:8500`) whether the service is up, since
+its own `/health` isn't routed by the Gateway. The zombie-service collection uses made-up player ids,
+so it expects `MOCK_MODE=true`, the default.
 
 **player-service** — **does not work against the shared stack yet.** The collection is the
 service's standalone one: it calls `http://localhost:4001` directly and mints `service_token`
 through the dev-only routes `/api/_dev/*`. On the shared stack player-service 5.0.0 refuses
 direct calls (`403 gateway_required`), and the published image is not built with
 `MIX_ENV=dev`, so the `/api/_dev` routes don't exist. Pointed at the Gateway it still fails most
-requests. Moving it behind the Gateway is #175.
+requests. Moving it behind the Gateway is still to do.
 
 **game-service** — run it through the Gateway (`baseUrl` `http://localhost:8080`). game-service
 5.0.0 refuses direct calls on `:4002` with `403 "requests must come through the API Gateway"`,
@@ -167,11 +159,14 @@ response forever instead of exercising the endpoint.
 newman run postman/base-service.postman_collection.json \
   --env-var playerToken="$PLAYER_TOKEN" \
   --env-var serviceToken="$SERVICE_TOKEN"
+
+# zombie-service / resource-service sign their own tokens with the secrets from the root .env:
 newman run postman/zombie-service.postman_collection.json \
-  --env-var serviceToken="$SERVICE_TOKEN" \
-  --env-var playerToken="$PLAYER_TOKEN"
+  --env-var jwt_secret="$JWT_SECRET" \
+  --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 newman run postman/resource-service.postman_collection.json \
-  --env-var serviceToken="$SERVICE_TOKEN"
+  --env-var jwt_secret="$JWT_SECRET" \
+  --env-var service_jwt_secret="$SERVICE_JWT_SECRET"
 
 # exam-service / world-service don't need --env-var tokens (see above). Through the Gateway
 # (default base_url http://localhost:8080), pass the JWT secrets from the root .env:
@@ -210,13 +205,14 @@ Last run against a freshly migrated and seeded database:
 | exam-service | 35 | 62 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row; folder 4 skipped) |
 | world-service | 36 | 67 | 0 (Lab 4 stack: through the Gateway and the broker, log key set, two runs in a row) |
 | player-service | 31 | 27 | 22 (shared stack, `base_url` `:4001`: direct calls refused, no `/api/_dev` routes; see above) |
-| game-service | 19 | 43 | 5 (shared stack through the Gateway, real tokens, exam/world seeds loaded; the five are listed above) |
+| game-service | 19 | 43 | 5 (shared stack through the Gateway, real tokens, exam/world seeds loaded; the five are listed above; before the three `leave` / join-again requests were added) |
 
 The player-service and game-service collections are the ones each service already ships in
-its own repository (`postman.json` on `main`), copied here unchanged except for the base URL
-(4001 and 4002 instead of each service's standalone default of 4000). Both services now accept
-only requests that came through the Gateway, so the collections need the changes in #175 to
-run clean on the shared stack.
+its own repository (`postman.json` on `main`), copied here with the base URL changed
+(4001 and 4002 instead of each service's standalone default of 4000) and, for game-service, the
+`leave` requests added. Both services now accept
+only requests that came through the Gateway: game-service's collection runs through it with
+`baseUrl` set (see above), player-service's doesn't work on the shared stack yet.
 
 ## A note on ordering
 
